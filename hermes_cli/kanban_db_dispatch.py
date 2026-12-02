@@ -2696,6 +2696,19 @@ def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -
     from hermes_cli.kanban_worker_preflight import refuse_unresolved_model
     refuse_unresolved_model(task, workspace, board)  # raises before a worker exists when no model can
 
+    # Enforce the workspace pin against the production runtime checkout
+    # (<hermes root>/hermes-agent): the tree hermes-gateway.service boots as
+    # its own sys.path[0], which must sit exactly at the deployment base ref,
+    # clean (the chef-runtime-base gate). A worker whose cwd resolves inside
+    # that tree edits the runtime in place — the write path that flipped the
+    # gate RED twice on 2026-12-02 and paid three full-model rescue fires.
+    # Work on hermes-agent itself belongs in the dev-loop checkout
+    # (<hermes root>/hermes-agent-main): branch there, open a PR, then the
+    # runtime-base flip moves the production tree. Refuse the spawn so the
+    # workspace pin is enforced, not advisory.
+    from tools.runtime_checkout_guard import assert_worker_workspace_outside_runtime
+    assert_worker_workspace_outside_runtime(workspace)
+
     from hermes_cli.profiles import normalize_profile_name, resolve_profile_env
 
     profile_arg = normalize_profile_name(task.assignee)

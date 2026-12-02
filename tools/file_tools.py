@@ -810,6 +810,9 @@ def _write_precheck_error(paths: list[str], content_paths: list[str], task_id: s
             None if cross_profile else _check_cross_profile_path(p, task_id))
         if err:
             return err
+    runtime_refusal = _check_runtime_checkout_write(paths, task_id)
+    if runtime_refusal:
+        return runtime_refusal
     for p in content_paths:
         err = _check_binary_document_write(p, task_id)
         if err:
@@ -889,6 +892,20 @@ def _whole_file_rewrite_hint(task_id: str, resolved: str | None, new_content: st
     )
 
 
+def _check_runtime_checkout_write(paths: list[str], task_id: str = "default") -> str | None:
+    """Refuse worker-session file writes that resolve inside the production
+    runtime checkout (``<hermes root>/hermes-agent``) — the gateway's own
+    ``sys.path[0]``, which must sit exactly at the deployment base, clean.
+    The refusal names the dev-loop checkout where the work belongs. Reads and
+    interactive sessions are unaffected."""
+    from tools.runtime_checkout_guard import file_write_refusal
+    for path in paths:
+        err = file_write_refusal(path, task_id)
+        if err:
+            return err
+    return None
+
+
 def write_file_tool(path: str, content: str, task_id: str = "default",
                     cross_profile: bool = False,
                     session_id: str | None = None) -> str:
@@ -900,6 +917,7 @@ def write_file_tool(path: str, content: str, task_id: str = "default",
     """
     # write_file checks the binary-document guard before the mirror guard.
     err = (_check_sensitive_path(path, task_id)
+           or _check_runtime_checkout_write([path], task_id)
            or _check_binary_document_write(path, task_id)
            or _check_protected_instruction_write([path], task_id)
            or _check_approval_required_write([path], task_id)

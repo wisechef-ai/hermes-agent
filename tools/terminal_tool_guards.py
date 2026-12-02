@@ -680,6 +680,49 @@ def self_repo_block(
     return _blocked_json(msg, "blocked")
 
 
+def runtime_checkout_block(
+    *,
+    command: str,
+    cwd: str,
+    workdir: Optional[str],
+    session_key: str,
+) -> Optional[str]:
+    """Refuse dispatcher-spawned worker commands that would cd into, git-mutate
+    or write the production runtime checkout (``<hermes root>/hermes-agent``).
+
+    That tree is the gateway's own ``sys.path[0]`` and must sit exactly at the
+    deployment base, clean; worker edits there flip the runtime-base gate RED
+    and mint full-model rescue fires. The refusal names the dev-loop checkout
+    (``<hermes root>/hermes-agent-main``) — where work on hermes-agent belongs.
+    Reads of the runtime checkout are never blocked, interactive sessions are
+    untouched, and the runtime updater (a plain shell script, never a worker
+    terminal session) is unaffected by construction. Local backend only — a
+    remote backend cannot reach this host's checkout. Returns the JSON error
+    string when blocked, else None.
+    """
+    from tools.runtime_checkout_guard import (
+        dev_loop_root, detect_runtime_checkout_violation, guard_active, refusal_message,
+        runtime_checkout_root)
+    from tools.self_repo_guard import _is_within, _resolve
+    from tools.terminal_tool import _resolve_command_cwd
+
+    if not guard_active():
+        return None
+    root = runtime_checkout_root()
+    if root is None:
+        return None
+    guard_cwd = _resolve_command_cwd(workdir=workdir, default_cwd=cwd, session_key=session_key)
+    if guard_cwd and _is_within(_resolve(guard_cwd, Path("/")), root):
+        logger.warning("Blocked worker cwd inside the runtime checkout: %s", guard_cwd)
+        return _blocked_json(
+            refusal_message(f"cwd {guard_cwd}", root, dev_loop_root()), "blocked")
+    hit, message = detect_runtime_checkout_violation(command, guard_cwd)
+    if not hit or message is None:
+        return None
+    logger.warning("Blocked runtime-checkout write (command: %s)", _safe_command_preview(command))
+    return _blocked_json(message, "blocked")
+
+
 def locked_skill_block(*, command: str, cwd: str, workdir: Optional[str], session_key: str) -> Optional[str]:
     """Refuse commands that write into a skill the user locked, change the lock record, or run
     ``hermes curator unlock`` (see tools/skill_lock). Local backend only: a remote or container
