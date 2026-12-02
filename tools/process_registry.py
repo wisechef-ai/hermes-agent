@@ -2105,8 +2105,9 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         base_note += (
             " notify_on_complete is set: you will be notified on exit — do more work instead of waiting again."
             if session.notify_on_complete else
-            " Poll again later or use terminal(background=true, "
-            "notify_on_complete=true) next time for automatic notification.")
+            " Poll again later (short steps, process_manage action='poll'); if you must block, "
+            "re-issue the wait with an explicit small `timeout` — a bare wait re-blocks for the "
+            "full default window (TERMINAL_TIMEOUT).")
         result["timeout_note"] = f"{timeout_note}. {base_note}" if timeout_note else base_note
         return result
 
