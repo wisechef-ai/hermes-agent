@@ -172,6 +172,27 @@ def record_activation_inputs(stamps: Path, mtimes: dict[str, int], project_root:
         os.utime(stamp, ns=(mtime, mtime))
 
 
+def is_source_checkout(root: Path) -> bool:
+    """A tree under git control: a source checkout, never a sealed payload or a
+    steward layout — the payload builder ships trees without ``.git``."""
+    return (root / ".git").exists()
+
+
+def _payload_manifest_locations(root: Path) -> tuple[Path, ...]:
+    """Manifest paths that may claim *root* as a sealed payload, in probe order.
+
+    A tree under git control is a source checkout, never a sealed payload — the
+    payload builder ships trees without ``.git`` — so the location beside it is
+    not probed: a checkout inside the real hermes home (the default install
+    layout, a dev-loop or worktree checkout under ``~/.hermes``) would otherwise
+    read that home's state on every payload check, and the suite's home_io_guard
+    refuses exactly that I/O.
+    """
+    if is_source_checkout(root):
+        return (root / "manifest.json",)
+    return (root.parent / "manifest.json", root / "manifest.json")
+
+
 def _payload_manifest(root: Path) -> tuple[dict, Path] | None:
     """The manifest of the sealed payload whose tree is the resolved *root*, with the
     payload directory its entries resolve from, or ``None``.
@@ -182,7 +203,7 @@ def _payload_manifest(root: Path) -> tuple[dict, Path] | None:
     checkout, or one with a mistyped field, must read as "not a payload", never as an
     error. Readers then take each field with ``.get`` and treat an absent one as unset.
     """
-    for path in (root.parent / "manifest.json", root / "manifest.json"):
+    for path in _payload_manifest_locations(root):
         try:
             manifest = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
@@ -262,7 +283,12 @@ def store_root(project_root: Path, *, honor_runtime_override: bool = True) -> Pa
         return _payload_path(payload[1], store, "store")
     from pm.paths import install_stamp_path
 
-    for directory in (root, *root.parents):
+    # A source checkout's own stamp sits on the tree (the runtime install's does);
+    # its parents are probed only for the gitless sealed/payload/steward layouts.
+    # Probing them from a checkout inside the real hermes home is state I/O against
+    # that home, which the suite's home_io_guard refuses.
+    directories = (root,) if is_source_checkout(root) else (root, *root.parents)
+    for directory in directories:
         stamp = install_stamp_path(directory)
         if stamp.is_file():
             try:

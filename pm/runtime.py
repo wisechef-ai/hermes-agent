@@ -62,10 +62,16 @@ def is_runtime() -> bool:
 
 
 def _resident_runtime() -> tuple[Path, Path] | None:
+    from pm.environments import is_source_checkout
     from pm.paths import repo_root
 
     project = repo_root()
-    payload = project.parent if (project.parent / "manifest.json").is_file() else None
+    # A source checkout's parent is not a payload root (the payload builder ships trees
+    # without .git); probing it reads state beside the checkout — under the real hermes
+    # home for a checkout inside it, which the suite's home_io_guard refuses.
+    payload = None
+    if not is_source_checkout(project):
+        payload = project.parent if (project.parent / "manifest.json").is_file() else None
     if payload is not None:
         runtime = payload / "pm-runtime"
     else:
